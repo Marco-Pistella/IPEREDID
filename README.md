@@ -1,4 +1,4 @@
-# **IPEREDID 1.1**  
+# **IPEREDID 1.2.1**  
 **Synthetic EDID provider TSR for DOS**
 
 IPEREDID is a DOS TSR that allows **synthetic EDID data** to be supplied to the system, independently of the physically connected monitor.  
@@ -10,16 +10,17 @@ IPEREDID intercepts VESA EDID requests and can return user‑provided 128‑byte
 
 ## **Features**
 
-- Memory‑resident TSR with **INT 10h hooking**  
+- Memory‑resident TSR with **INT 10h hooking** and a minimal footprint: 240 bytes, plus 144 bytes for each loaded EDID  
 - Support for **8 DDC controllers** (0–7), each with its own EDID file  
 - Selective interception of **VESA function 4F15h**  
 - Three per‑controller flags:
-  - **Disable BIOS** — bypasses the physical BIOS  
+  - **Disable BIOS** — reports the controller as not supported; the physical BIOS is not called  
   - **Disable Monitor** — reports “no monitor present”  
   - **Override** — returns the user‑loaded EDID block  
 - EDID loading from binary files (exactly 128 bytes)  
 - Tabular status display (`/S`)  
-- Safe uninstallation (`/U`)  
+- Safe uninstallation (`/U`), which frees all the memory  
+- DOS exit codes (`ERRORLEVEL`) for use in batch files  
 - Fully compatible with X‑VESA and any DOS software using VESA 4F15h  
 
 ---
@@ -66,7 +67,8 @@ IPEREDID.COM 0 MONITOR.BIN
 IPEREDID.COM 3 C:\EDID\SAMSUNG.BIN
 ```
 
-Loading a file automatically enables **Override** and **Enable** for that controller.
+Loading a file automatically enables **Override** for that controller and makes the EDID available (**Load** = YES).  
+Each EDID is stored in its own DOS memory block (128 bytes + 16 bytes MCB), allocated the first time a file is loaded on that controller and freed by `/U`.
 
 ---
 
@@ -79,7 +81,7 @@ IPEREDID.COM <controller> /C   Toggle Override
 ```
 
 - **/A – Disable BIOS**  
-  Prevents forwarding the call to the physical BIOS.
+  Answers as a BIOS without function 4F15h (`AX` returned unchanged, “not supported”); the physical BIOS is not called.
 
 - **/B – Disable Monitor**  
   Forces return code 14Fh (“no monitor present”).
@@ -122,8 +124,8 @@ IPEREDID replaces the INT 10h vector and chains to the previous handler when nee
 ### **4F15h interception logic**
 Based on the controller number in **CX**:
 
-- **BL=00h** → reports support for 8 controllers  
-- **BL=01h** → EDID read logic with full flag handling  
+- **BL=00h** → capability check: returns `AX=004Fh`, `BX=0103h` (1 second per block, DDC1 + DDC2)  
+- **BL=01h** → EDID read logic with full flag handling (only block 0 exists: `DX<>0` returns `AX=014Fh`)  
 - **BL>01h or CX>=8** → forwarded to BIOS  
 
 ### **EDID format**
@@ -143,7 +145,7 @@ IPEREDID uses proprietary INT 10h codes to:
 - MS‑DOS 5.0 or later  
 - 80386 CPU or better  
 - Application using VESA 4F15h (e.g., X‑VESA)  
-- <2 KB of conventional memory  
+- 240 bytes of conventional memory (+144 bytes for each loaded EDID)  
 
 ---
 
@@ -157,7 +159,10 @@ See the `LICENSE` file for details.
 ## **Latest version**
 
 IPEREDID is distributed together with X‑VESA.  
-The latest version of X‑VESA (and IPEREDID) can be found at:
+The latest versions can be found at:
+
+- IPEREDID: https://github.com/Marco-Pistella/IPEREDID  
+- X‑VESA: https://github.com/Marco-Pistella/X-VESA  
 
 ---
 

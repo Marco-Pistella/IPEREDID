@@ -1,0 +1,68 @@
+IPEREDID - CHANGELOG
+====================
+
+V1.2.1 (27/11/2026)
+-------------------
+- Smaller non-resident part (the installer): IPEREDID.COM went from
+  2,128 to 1,952 bytes when assembled with TASM. The resident part and
+  the INT 10h protocol are unchanged, so a resident V1.2 can be
+  controlled with the V1.2.1 program and vice versa.
+- The status table shown by /S is produced by the code instead of
+  space-padded strings. The text shown on screen is unchanged.
+- Less free memory is needed to load an EDID: 2,688 bytes instead of
+  3,072 (the program shrinks itself to that size before allocating the
+  EDID block).
+- Fixed the typo "IperEdid" in the usage screen.
+- Source: all comments are now in English; internal routines
+  reorganized (Need_Resident, Get_Args) without changes in behavior;
+  "ASSUME ES:CODE" added so that the assembler uses 16-bit addressing
+  for the operands with an ES: override.
+
+V1.2 (24/11/2026)
+-----------------
+Memory
+- The resident part went from 1,472 bytes plus the environment block to
+  240 bytes (14 paragraphs plus the MCB header), growing by 144 bytes
+  for each EDID actually loaded.
+- The resident code is copied into the PSP, and the environment block
+  is released at installation.
+- The 8 x 128 byte EDID table is no longer resident as a whole: each
+  EDID has its own DOS memory block, allocated on demand.
+
+Fixes
+- INT 10h calls not handled by IPEREDID are chained with a far jump
+  instead of pushf + call far + iret: the flags returned by the
+  previous handler (for instance CF) were lost.
+- 4F15h BL=01h with DX<>0 returned the 128 bytes of block 0 as if they
+  were an extension block; it now returns AX=14Fh.
+- /U restored the INT 10h vector after freeing the memory, reading the
+  saved vector from memory that had already been freed. It now
+  restores the vector first and then frees the memory.
+- /U left the environment block of the TSR allocated forever; the
+  environment is now released at installation.
+- The TSR kept the inherited standard handles open: with
+  IPEREDID.COM > LOG.TXT the log file stayed open and was never closed
+  properly. Handles 0-4 are now closed before the program stays
+  resident.
+- When loading an EDID the controller was enabled before the 128 bytes
+  had been copied; the data are now copied first (with interrupts
+  disabled) and the controller is enabled afterwards.
+- IPEREDID is now recognized by a signature in BX (V1.1 relied on
+  AX=004Fh only).
+- The DOS exit code (ERRORLEVEL) is set on errors (it was always 0).
+- TAB is accepted as argument separator, like space.
+- Portable source syntax: standard "CODE SEGMENT USE16" header and no
+  "rep scasb" (rejected by some assemblers).
+
+Compatibility
+- The identification protocol changed (the ID3 code and the pointer to
+  the internal data area were removed): a V1.1 instance cannot control
+  a resident V1.2 or later, and V1.2 or later does not recognize a
+  resident V1.1. Do not keep both resident at the same time.
+
+Documentation
+- Corrected the description of BL=00h (BX=0103h means one second per
+  block and DDC1+DDC2 support, not the number of controllers) and of
+  the Disable BIOS flag (the call is answered as "not supported"; it
+  is not "handled entirely by IPEREDID").
+- Added the missing address of the latest version in README.md.

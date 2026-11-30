@@ -1,4 +1,4 @@
-                            IPEREDID V1.1
+                           IPEREDID V1.2.1
                           by Marco Pistella
                          mpistella@libero.it
 
@@ -51,7 +51,9 @@
 
    1.2. Features
 
-   - Installation as a memory-resident TSR with INT 10h hooking.
+   - Installation as a memory-resident TSR with INT 10h hooking and a
+     minimal resident footprint: 240 bytes of memory, plus 144 bytes
+     for each EDID loaded (see 3.1).
 
    - Support for up to 8 independent DDC controllers, each with a
      128-byte binary EDID file.
@@ -62,9 +64,10 @@
      override is enabled.
 
    - Three independent control flags per controller:
-       * Disable BIOS   : disables forwarding of the 4F15h call to
-                          the physical BIOS for that controller (the
-                          BIOS is bypassed for that controller).
+       * Disable BIOS   : makes the controller appear as not
+                          supported: IPEREDID returns AX=4F15h
+                          unchanged (function not supported) and the
+                          physical BIOS is not called.
        * Disable Monitor: signals to the caller the absence of a
                           monitor on that controller (returns error
                           code 14Fh).
@@ -118,6 +121,10 @@
    installed in memory, an error message is displayed and the program
    exits without reinstalling.
 
+   Before staying resident IPEREDID releases its environment block and
+   closes the standard handles, so a log file redirected with
+   IPEREDID.COM > LOG.TXT is closed normally.
+
    After installation IPEREDID remains resident in memory and
    intercepts all INT 10h calls, responding to 4F15h calls for the
    controllers for which it is configured. It is not necessary to
@@ -140,10 +147,16 @@
      IPEREDID.COM 0 MONITOR.BIN
      IPEREDID.COM 3 C:\EDID\SAMSUNG.BIN
 
-   After loading, IPEREDID automatically enables the Enable flag and
-   the Override flag for the specified controller: subsequent 4F15h
-   BL=01h calls for that controller will receive the data loaded from
-   the file.
+   After loading, the EDID is available for the controller (Load =
+   YES) and its Override flag is activated: subsequent 4F15h BL=01h
+   calls for that controller will receive the data loaded from the
+   file. Loading a new file on a controller that already has one
+   replaces the previous data.
+
+   The 128 bytes of each EDID are kept in a DOS memory block of their
+   own, allocated the first time a file is loaded on that controller
+   (see 3.1). If there is not enough free memory the message "Error 05:
+   Not enough memory" is displayed.
 
    In case of file read error or invalid size (other than 128 bytes),
    IPEREDID displays an error message and does not modify the
@@ -171,15 +184,19 @@
    Flag descriptions:
 
    Disable BIOS (command /A)
-     If active, IPEREDID does not forward the 4F15h call to the
-     physical BIOS for that controller: the call is handled entirely
-     by IPEREDID. If not active and Override is disabled, the call
-     is forwarded to the original BIOS.
+     If active, IPEREDID answers 4F15h calls for that controller as a
+     BIOS that does not implement the function would: AX is returned
+     unchanged (AX=4F15h, that is AL<>4Fh = "function not supported")
+     and the physical BIOS is not called. This flag has priority over
+     the other two and applies to both BL=00h and BL=01h. If not
+     active and Override is disabled, the call is forwarded to the
+     original BIOS.
 
    Disable Monitor (command /B)
-     If active, IPEREDID responds to the 4F15h call signaling the
-     absence of a monitor on the controller (return code 14Fh),
-     regardless of whether an EDID file has been loaded.
+     If active, IPEREDID responds to the 4F15h call (BL=00h and
+     BL=01h) signaling the absence of a monitor on the controller
+     (return code 14Fh), regardless of whether an EDID file has been
+     loaded.
 
    Override (command /C)
      If active (and an EDID file has been loaded), IPEREDID responds
@@ -218,7 +235,8 @@
    remains in memory.
 
    If uninstallation succeeds, the INT 10h vector is restored to its
-   original value and the memory occupied by the TSR is freed.
+   original value and then all the memory occupied by the TSR (the
+   resident block and the EDID blocks) is freed.
 
 
    2.6. Command line summary
@@ -240,6 +258,14 @@
    Uninstallation:
      IPEREDID.COM /U
 
+   At the end of each operation IPEREDID sets the DOS exit code
+   (ERRORLEVEL): 0 if the operation was completed, otherwise a value
+   from 1 to 8 that identifies the error. Codes 1 to 5 correspond to
+   the messages "Error 01" to "Error 05"; 6 is "Can't uninstall
+   IperEDID", 7 is "Not handled by IperEDID" and 8 is an invalid
+   command line (the usage screen is displayed). IF ERRORLEVEL n is
+   true when the exit code is n or greater.
+
 
 ===========================================================================
    3. TECHNICAL DETAILS
@@ -247,45 +273,67 @@
 
    3.1. INT 10h hooking
 
-   At installation IPEREDID reads the current INT 10h vector from the
-   interrupt vector table (segment 0000h, offset 40h) and saves it
-   internally. The new handler is then installed in its place via DOS
-   function 25h. The address of the new handler is retained internally
-   to allow the safety check during uninstallation.
+   At installation IPEREDID reads the current INT 10h vector via DOS
+   function 35h and saves it internally. The new handler is then
+   installed in its place via DOS function 25h.
 
-   The resident handler occupies in memory the code and data up to
-   the install label (excluded), plus a 15-byte margin, terminated
-   via INT 27h (Terminate and Stay Resident).
+   The resident code and data (handler, saved vector, the three flag
+   masks and the table of EDID blocks) are copied into the PSP of the
+   program, starting at offset 5Ch (the area normally used by the
+   default FCBs and by the command tail), so that the PSP is the only
+   overhead of the TSR. Before terminating IPEREDID frees its
+   environment block and closes the standard handles; it then stays
+   resident with DOS function 31h, keeping 14 paragraphs (224 bytes)
+   counted from the beginning of the PSP.
+
+   The resident program takes 240 bytes of conventional memory, MCB
+   header included. Each EDID loaded adds a DOS memory block of 144
+   bytes (128 bytes plus its MCB header), up to 1,392 bytes in total
+   with all 8 controllers loaded. The EDID blocks are allocated the
+   first time a file is loaded on a controller, with the "last fit"
+   strategy (the allocation strategy of DOS is restored afterwards),
+   so they are placed at the top of the free memory and do not leave
+   holes below the programs that are loaded later. Each block belongs
+   to the resident program, not to the program that created it: it
+   survives the end of IPEREDID.COM and is freed by /U together with
+   the TSR.
+
+   Calls that IPEREDID does not handle are passed to the previous
+   handler with a far jump: the previous handler returns directly to
+   the caller, so the registers and the flags it returns are not
+   altered.
 
 
    3.2. Function 4F15h interception logic
 
    For each INT 10h call the IPEREDID handler checks the AX register.
    If AX does not correspond to function 4F15h, the call is forwarded
-   to the original handler via a simulated far call (pushf + call far).
-   Otherwise the following logic is applied for the controller
-   indicated by CX:
-
-   BL=00h (Capability check):
-     IPEREDID responds with AX=4Fh and BX=103h, declaring support
-     for 8 DDC controllers (bits 0-7 of BH).
-
-   BL=01h (EDID read):
-     1. If the Disable BIOS flag is active for the controller: the
-        call is intercepted by IPEREDID (not forwarded to the
-        original BIOS).
-     2. If the Disable Monitor flag is active: IPEREDID returns
-        AX=14Fh (function supported but no monitor present).
-     3. If no EDID file is loaded on the controller: the call is
-        forwarded to the original BIOS.
-     4. If the Override flag is not active: the call is forwarded
-        to the original BIOS.
-     5. In all other cases: IPEREDID copies the 128 bytes of the
-        loaded EDID file into the buffer at ES:DI indicated by the
-        caller and returns AX=4Fh.
+   to the original handler with a far jump. Otherwise the following
+   logic is applied for the controller indicated by CX (0-7) and the
+   subfunction indicated by BL:
 
    BL>01h or CX>=8:
      The call is forwarded to the original BIOS without modification.
+
+   BL=00h (capability check) and BL=01h (EDID read), in this order:
+     1. If the Disable BIOS flag is active for the controller: AX is
+        returned unchanged (AX=4F15h): function not supported. The
+        BIOS is not called.
+     2. If the Disable Monitor flag is active: IPEREDID returns
+        AX=14Fh (function supported but no monitor present).
+     3. If no EDID file is loaded on the controller, or the Override
+        flag is not active: the call is forwarded to the original
+        BIOS.
+     4. BL=00h: IPEREDID returns AX=4Fh and BX=0103h (BH=01h:
+        approximate time in seconds to transfer one EDID block;
+        BL=03h: DDC1 and DDC2 supported).
+     5. BL=01h: only EDID block 0 exists. If DX (the block number) is
+        not zero, AX=14Fh is returned and the buffer is not touched.
+        Otherwise IPEREDID copies the 128 bytes of the loaded EDID
+        into the buffer at ES:DI indicated by the caller and returns
+        AX=4Fh.
+
+   All registers other than AX (and BX for BL=00h) are preserved.
 
 
    3.3. EDID file format
@@ -307,22 +355,27 @@
 
    3.4. TSR identification and communication
 
-   IPEREDID uses three proprietary identification codes to allow
+   IPEREDID uses a private identification code on INT 10h to allow
    communication between subsequent instances of the program and the
    already-resident TSR:
 
-     IPEREDID_ID1 (4F3Eh) + IPEREDID_ID2 (4E24h):
+     IPEREDID_ID1 (4F3Eh) in AX + IPEREDID_ID2 (4E24h) in BX:
        Checks for the presence of IPEREDID in memory. If IPEREDID is
-       installed it responds with AX=4Fh.
+       installed it responds with AX=004Fh, BX=4912h (signature and
+       protocol version) and ES=segment of the resident program.
 
-     IPEREDID_ID1 (4F3Eh) + IPEREDID_ID3 (4E25h):
-       Requests a pointer to the internal data area of the TSR.
-       IPEREDID responds with ES:DI pointing to the start of the
-       internal EDID area, allowing the new instance to directly read
-       and modify the flags and EDID data of the resident TSR.
+   The internal data live at fixed offsets from the beginning of the
+   resident segment, so that a new instance can directly read and
+   modify the flags and the EDID blocks of the resident TSR: the
+   previous INT 10h vector (4 bytes) at offset 005Ch; the Disable BIOS,
+   Disable Monitor and Override masks (1 byte each, bit n = controller
+   n) at offsets 0060h, 0061h and 0062h; then, at offset 0063h, eight
+   words with the segment of the EDID block of each controller (0 = no
+   EDID loaded; the EDID occupies the first 128 bytes of the block).
+   The handler entry point is at offset 0073h.
 
-   These codes are specific to IPEREDID and do not interfere with
-   any standard VESA or VGA function.
+   This code is specific to IPEREDID and does not interfere with any
+   standard VESA or VGA function.
 
 
 ===========================================================================
@@ -333,8 +386,8 @@
    - Intel 80386 processor or higher
    - VESA interface with function 4F15h support in the target
      application (X-VESA or other)
-   - Sufficient free conventional memory for the resident TSR
-     (less than 2 KB)
+   - Sufficient free conventional memory for the resident TSR (240
+     bytes, plus 144 bytes for each EDID loaded)
 
 
 ===========================================================================
@@ -395,8 +448,8 @@ and standalone usage.
    queries EDID data via VESA function 4F15h.
 
    The communication mechanism between subsequent instances of the
-   program and the resident TSR via proprietary identification codes
-   on INT 10h allows the IPEREDID configuration to be modified with
+   program and the resident TSR via a private identification code on
+   INT 10h allows the IPEREDID configuration to be modified with
    the TSR already installed, without the need for uninstallation and
    reinstallation. EDID files can be loaded and flags can be modified
    at any time during the DOS session, even while X-VESA is running,
